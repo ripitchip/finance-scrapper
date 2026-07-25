@@ -1,0 +1,115 @@
+@startuml
+title Finance Advisor — fonds, scores et historique
+
+skinparam backgroundColor #FAFAFA
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam defaultTextAlignment left
+
+actor "Utilisateur" as user
+
+rectangle "Finance Advisor" {
+  package "Interface Next.js" as ui {
+    component "Tableau des fonds\nNom, ISIN, scores, date de MAJ" as catalog
+    component "Fiche fonds\nscores + graphiques" as details
+    component "Export Excel" as export_ui
+  }
+  component "API FastAPI" as api
+  component "Import Excel / CSV" as importer
+  component "Générateur Excel" as exporter
+  component "Planificateur\nde mises à jour" as scheduler
+  component "Worker de collecte\nPlaywright + connecteurs" as worker
+  component "Calculateur de\nperformances glissantes" as calculator
+}
+
+cloud "Sources externes" {
+  component "Morningstar\nnote et données visibles" as morningstar
+  component "Source NAV approuvée\nhistorique des valeurs" as nav_source
+}
+
+database "PostgreSQL" as db {
+  component "funds\n—\nid : uuid [PK, interne]\nisin : varchar [UK]\nname : varchar\nlast_updated_at : timestamptz\nnext_update_at : timestamptz\nupdate_status : varchar\nupdate_error : text" as funds <<table>>
+
+  component "fund_monthly_values\n—\nid : bigint [PK, interne]\nfund_id : uuid [FK]\nmonth : date\nvalue : numeric\nsource : varchar\ncollected_at : timestamptz\n\nUNIQUE (fund_id, month, source)" as observations <<table>>
+
+  component "fund_monthly_scores\n—\nid : bigint [PK, interne]\nfund_id : uuid [FK]\nmonth : date\nmorningstar_rating : smallint\nmorningstar_medal : varchar\nsource_updated_at : timestamptz\ncollected_at : timestamptz\n\nUNIQUE (fund_id, month)" as ratings <<table>>
+
+  component "refresh_runs\n—\nid : uuid [PK, interne]\nfund_id : uuid [FK]\nstarted_at : timestamptz\nfinished_at : timestamptz\nstatus : varchar\nattempts : integer\nerror : text" as runs <<table>>
+}
+
+user --> catalog : filtre et consulte
+user --> details : ouvre un instrument
+user --> export_ui : télécharge le tableau
+catalog --> api : liste paginée, recherche,\nfiltres et date de MAJ
+details --> api : identité, note, médaille,\nhistorique et performances
+export_ui --> api : critères d'export
+api --> importer
+importer --> funds : upsert
+api --> exporter
+exporter --> funds
+exporter --> observations
+exporter --> ratings
+exporter --> export_ui : fichier .xlsx
+
+scheduler --> funds : sélectionne\nnext_update_at <= now()
+scheduler --> worker : crée les travaux
+worker --> morningstar
+worker --> nav_source
+worker --> observations : upsert mensuel
+worker --> ratings : snapshot mensuel
+worker --> runs : résultat de collecte
+worker --> funds : dates, statut,\nprochaine exécution
+
+api --> calculator
+calculator --> observations : lit les NAV
+calculator --> ratings : lit les notes
+calculator --> api : séries + rendements\n1M, 6M, 1A, 3A, 5A
+
+funds --> observations : 1 vers N
+funds --> ratings : 1 vers N
+funds --> runs : 1 vers N
+
+note right of scheduler
+  Exécution quotidienne, mais collecte seulement
+  les fonds échus ou jamais récupérés.
+
+  Exemple :
+  - données récentes : prochaine vérification à J+1
+  - échec temporaire : retry avec backoff
+  - fonds inactif : aucune collecte
+end note
+
+note bottom of calculator
+  Rendement glissant à la date D :
+  (NAV(D) / NAV(D - période)) - 1
+
+  Les observations brutes restent immuables.
+  Les performances peuvent donc glisser avec le temps
+  sans perdre l'historique.
+end note
+
+note bottom of ratings
+  star_rating : note quantitative de 1 à 5 étoiles
+  medalist_rating : Gold, Silver, Bronze,
+  Neutral ou Negative
+
+  Ces champs restent vides lorsque Morningstar
+  ne note pas ce type d'instrument.
+
+  source_updated_at : date de mise à jour affichée
+  par Morningstar
+  collected_at : date à laquelle nous l'avons collectée
+end note
+
+note right of exporter
+  L'export reprend la vue filtrée :
+  - nom et ISIN
+  - note Morningstar
+  - médaille Gold/Silver/etc.
+  - performances glissantes
+  - dernière date de mise à jour
+  - statut et erreur éventuelle
+end note
+
+@enduml

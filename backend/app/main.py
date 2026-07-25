@@ -2,17 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.starlette_client import OAuth
 
+from app.auth import AuthenticatedUser, get_current_user, require_permission, user_from_claims
 from app.config import Settings
-from app.connectors import MorningstarConnector, YahooConnector
 from app.connectors.base import ScoreConnector
 from app.exporter import write_enriched_workbook
-from app.extractors import extract_isins_from_file
-from app.processing import enrich_isins_async
+from app.extractors import extract_funds_from_file
+from app.processing import enrich_funds_async
 from app.storage import Storage
 
 
@@ -43,15 +44,32 @@ def create_app(
     *,
     data_dir: str | Path | None = None,
     auth_required: bool | None = None,
+    database_url: str | None = None,
     connectors: list[ScoreConnector] | None = None,
 ) -> FastAPI:
-    settings = Settings.from_env(data_dir=data_dir, auth_required=auth_required)
-    storage = Storage(settings.data_dir)
+    settings = Settings.from_env(
+        data_dir=data_dir,
+        auth_required=auth_required,
+        database_url=database_url,
+    )
+    storage = Storage(settings.data_dir, settings.database_url)
     app = FastAPI(title="Finance Advisor")
-    app.add_middleware(SessionMiddleware, secret_key=settings.app_secret_key)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.app_secret_key,
+        https_only=settings.session_https_only,
+        same_site="lax",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.allowed_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type"],
+    )
     app.state.settings = settings
     app.state.storage = storage
-    app.state.connectors = connectors or [YahooConnector(), MorningstarConnector()]
+    app.state.connectors = connectors or []
     oauth = OAuth()
     if all([settings.oidc_issuer_url, settings.oidc_client_id, settings.oidc_client_secret]):
         oauth.register(
@@ -59,7 +77,7 @@ def create_app(
             server_metadata_url=f"{settings.oidc_issuer_url.rstrip('/')}/.well-known/openid-configuration",
             client_id=settings.oidc_client_id,
             client_secret=settings.oidc_client_secret,
-            client_kwargs={"scope": "openid email profile"},
+            client_kwargs={"scope": settings.oidc_scopes},
         )
     app.state.oauth = oauth
 
@@ -121,14 +139,43 @@ def create_app(
         if "keycloak" not in app.state.oauth._clients:
             return RedirectResponse("/login", status_code=303)
         token = await app.state.oauth.keycloak.authorize_access_token(request)
-        user = token.get("userinfo") or await app.state.oauth.keycloak.userinfo(token=token)
-        request.session["user"] = dict(user)
-        return RedirectResponse("/", status_code=303)
+        claims = token.get("userinfo") or await app.state.oauth.keycloak.userinfo(token=token)
+        user = user_from_claims(dict(claims), settings.group_permissions)
+        request.session["user"] = user.model_dump(mode="json")
+        return RedirectResponse(settings.frontend_url, status_code=303)
 
     @app.get("/logout")
     async def logout(request: Request):
         request.session.clear()
-        return RedirectResponse("/login", status_code=303)
+        return RedirectResponse(settings.frontend_url, status_code=303)
+
+    @app.get("/api/me", response_model=AuthenticatedUser)
+    async def current_user(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
+        return user
+
+    @app.get("/api/imports")
+    async def list_imports(
+        _: AuthenticatedUser = Depends(require_permission("imports:read")),
+    ):
+        return [job.__dict__ for job in storage.list_jobs()]
+
+    @app.post("/api/imports")
+    async def create_api_import(
+        file: UploadFile = File(...),
+        _: AuthenticatedUser = Depends(require_permission("imports:write")),
+    ):
+        content = await file.read()
+        job = storage.create_job(file.filename or "upload", content)
+        try:
+            storage.update_job(job.id, status="running")
+            funds = extract_funds_from_file(file.filename or "", content)
+            storage.upsert_funds(funds)
+            rows = await enrich_funds_async(funds, app.state.connectors)
+            write_enriched_workbook(rows, Path(job.export_path))
+            storage.update_job(job.id, status="succeeded" if funds else "failed", error="" if funds else "No ISIN found")
+        except Exception as exc:
+            storage.update_job(job.id, status="failed", error=str(exc))
+        return job.__dict__
 
     @app.post("/imports")
     async def create_import(request: Request, file: UploadFile = File(...)):
@@ -138,10 +185,15 @@ def create_app(
         job = storage.create_job(file.filename or "upload", content)
         try:
             storage.update_job(job.id, status="running")
-            isins = extract_isins_from_file(file.filename or "", content)
-            rows = await enrich_isins_async(isins, app.state.connectors)
+            funds = extract_funds_from_file(file.filename or "", content)
+            storage.upsert_funds(funds)
+            rows = await enrich_funds_async(funds, app.state.connectors)
             write_enriched_workbook(rows, Path(job.export_path))
-            storage.update_job(job.id, status="succeeded" if isins else "failed", error="" if isins else "No ISIN found")
+            storage.update_job(
+                job.id,
+                status="succeeded" if funds else "failed",
+                error="" if funds else "No ISIN found",
+            )
         except Exception as exc:
             storage.update_job(job.id, status="failed", error=str(exc))
         return RedirectResponse(f"/imports/{job.id}", status_code=303)
@@ -174,6 +226,20 @@ def create_app(
             job = storage.get_job(job_id)
         except KeyError as exc:
             raise HTTPException(status_code=404) from exc
+        export_path = Path(job.export_path)
+        if not export_path.exists():
+            raise HTTPException(status_code=404, detail="Export not available")
+        return FileResponse(export_path, filename=export_path.name)
+
+    @app.get("/api/imports/{job_id}/download")
+    async def download_api_import(
+        job_id: str,
+        _: AuthenticatedUser = Depends(require_permission("imports:download")),
+    ):
+        try:
+            job = storage.get_job(job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Import not found") from exc
         export_path = Path(job.export_path)
         if not export_path.exists():
             raise HTTPException(status_code=404, detail="Export not available")

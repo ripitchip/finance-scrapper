@@ -4,3 +4,9 @@ data/
 __pycache__/
 *.pyc
 *.egg-info/
+.env.local
+.env
+.supabase/
+supabase/.branches/
+supabase/.temp/
+node_modules

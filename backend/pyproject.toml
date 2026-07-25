@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "finance-advisor"
 version = "0.1.0"
@@ -14,13 +18,22 @@ dependencies = [
     "pypdf>=4.2",
     "httpx>=0.27",
     "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "PyJWT[crypto]>=2.8.0",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "ipykernel>=6.29",
+    "jupyterlab>=4.2",
+    "playwright>=1.46",
+    "playwright-stealth>=2.0",
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
 ]
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

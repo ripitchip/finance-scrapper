@@ -1,5 +1,6 @@
 from app.connectors.base import ScoreResult
 from app.processing import enrich_isins
+from datetime import date
 
 
 class StubConnector:
@@ -38,11 +39,18 @@ def test_enrich_isins_combines_connector_results_and_marks_success():
     assert rows == [
         {
             "isin": "FR0000988040",
+            "label": "",
+            "source": "",
+            "figi": "",
+            "ticker": "",
+            "exchange": "",
+            "instrument_type": "",
             "yahoo_symbol": "",
             "yahoo_score": "A",
             "morningstar_rating": "4",
             "morningstar_analyst": "",
             "morningstar_sustainability": "",
+            "updated_at": date.today().isoformat(),
             "source_urls": "https://finance.yahoo.com/quote/example; https://www.morningstar.com/example",
             "status": "ok",
             "error": "",
