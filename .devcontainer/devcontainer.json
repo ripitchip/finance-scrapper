@@ -1,0 +1,52 @@
+{
+  "name": "Finance Advisor + PostgreSQL",
+  "dockerComposeFile": "compose.yaml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/finance_advisor",
+  "shutdownAction": "stopCompose",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers/features/desktop-lite:1": {
+      "password": "vscode",
+      "webPort": "6080"
+    },
+    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "remoteEnv": {
+    "PATH": "/opt/finance-advisor-venv/bin:${containerEnv:PATH}",
+    "DISPLAY": ":1"
+  },
+  "forwardPorts": [3000, 8000, 6080],
+  "portsAttributes": {
+    "3000": {
+      "label": "Finance Advisor frontend",
+      "onAutoForward": "openBrowser"
+    },
+    "8000": {
+      "label": "Finance Advisor API"
+    },
+    "6080": {
+      "label": "Bureau Playwright (noVNC)",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-toolsai.jupyter",
+        "ms-azuretools.vscode-docker",
+        "jebbs.plantuml",
+        "mtxr.sqltools",
+        "mtxr.sqltools-driver-pg"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/finance-advisor-venv/bin/python"
+      }
+    }
+  }
+}
