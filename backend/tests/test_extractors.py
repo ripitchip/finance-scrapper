@@ -41,9 +41,9 @@ def test_extract_funds_preserves_business_columns():
 
 
 def test_reference_csv_and_xlsx_normalize_to_same_records():
-    fixtures = Path(__file__).parents[2] / "tests-data"
-    csv_records = extract_funds_from_csv((fixtures / "Liste-MR-Thomas.csv").read_bytes())
-    xlsx_records = extract_funds_from_xlsx((fixtures / "Liste-MR-Thomas.xlsx").read_bytes())
+    fixtures = Path(__file__).parent / "fixtures"
+    csv_records = extract_funds_from_csv((fixtures / "fund_portfolio.csv").read_bytes())
+    xlsx_records = extract_funds_from_xlsx((fixtures / "fund_portfolio.xlsx").read_bytes())
 
     assert len(csv_records) == 1068
     assert csv_records == xlsx_records

@@ -1,12 +1,8 @@
 from app.connectors.base import ScoreConnector, ScoreResult
-from app.connectors.morningstar import MorningstarConnector
-from app.connectors.openfigi import OpenFigiConnector
-from app.connectors.yahoo import YahooConnector
+from app.connectors.fund_web import FundWebConnector
 
 __all__ = [
-    "MorningstarConnector",
-    "OpenFigiConnector",
+    "FundWebConnector",
     "ScoreConnector",
     "ScoreResult",
-    "YahooConnector",
 ]

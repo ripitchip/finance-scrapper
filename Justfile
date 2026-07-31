@@ -8,8 +8,8 @@ install:
     python -m pip install --disable-pip-version-check -e 'backend[dev]'
     npm --prefix frontend install
 
-# Installe Chromium utilisé par le notebook de collecte.
-notebook-install:
+# Installe Chromium utilisé par le scraper et les notebooks.
+scraper-install:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -x /opt/finance-advisor-venv/bin/python ]]; then
@@ -18,6 +18,9 @@ notebook-install:
     else
         python -m playwright install chromium
     fi
+
+# Alias conservé pour les anciens usages.
+notebook-install: scraper-install
 
 # Ouvre Jupyter Lab avec le notebook de collecte.
 notebook:
@@ -31,7 +34,15 @@ api:
 frontend:
     npm --prefix frontend run dev
 
-# Lance le backend et le frontend ensemble.
+# Lance le worker d'enrichissement.
+worker:
+    cd backend && python -m app.worker
+
+# Lance le worker de persistance PostgreSQL.
+db-worker:
+    cd backend && python -m app.db_worker
+
+# Lance le backend, les deux workers et le frontend ensemble.
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -39,15 +50,19 @@ dev:
     api_pid=$!
     setsid bash -c 'cd frontend && exec npm run dev' &
     frontend_pid=$!
+    setsid bash -c 'cd backend && exec python -m app.worker' &
+    worker_pid=$!
+    setsid bash -c 'cd backend && exec python -m app.db_worker' &
+    db_worker_pid=$!
 
     cleanup() {
         trap - EXIT INT TERM
-        kill -TERM -- "-$api_pid" "-$frontend_pid" 2>/dev/null || true
-        wait "$api_pid" "$frontend_pid" 2>/dev/null || true
+        kill -TERM -- "-$api_pid" "-$frontend_pid" "-$worker_pid" "-$db_worker_pid" 2>/dev/null || true
+        wait "$api_pid" "$frontend_pid" "$worker_pid" "$db_worker_pid" 2>/dev/null || true
     }
 
     trap cleanup EXIT INT TERM
-    wait -n "$api_pid" "$frontend_pid"
+    wait -n "$api_pid" "$frontend_pid" "$worker_pid" "$db_worker_pid"
 
 # Exécute les tests Python.
 test:

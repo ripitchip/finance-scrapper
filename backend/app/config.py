@@ -10,7 +10,14 @@ class Settings:
     oidc_issuer_url: str
     oidc_client_id: str
     oidc_client_secret: str
-    openfigi_api_key: str
+    scraper_headless: bool
+    scraper_timeout_seconds: float
+    scraper_workers: int
+    worker_lease_seconds: int
+    rabbitmq_url: str
+    rabbitmq_queue: str
+    rabbitmq_persistence_queue: str
+    quantalys_url_template: str
     oidc_scopes: str
     group_permissions: dict[str, frozenset[str]]
     frontend_url: str
@@ -44,7 +51,17 @@ class Settings:
             oidc_issuer_url=os.getenv("OIDC_ISSUER_URL", ""),
             oidc_client_id=os.getenv("OIDC_CLIENT_ID", ""),
             oidc_client_secret=os.getenv("OIDC_CLIENT_SECRET", ""),
-            openfigi_api_key=os.getenv("OPENFIGI_API_KEY", ""),
+            scraper_headless=os.getenv("SCRAPER_HEADLESS", "true").lower() not in {"0", "false", "no"},
+            scraper_timeout_seconds=float(os.getenv("SCRAPER_TIMEOUT_SECONDS", "30")),
+            scraper_workers=max(1, int(os.getenv("SCRAPER_WORKERS", "10"))),
+            worker_lease_seconds=max(60, int(os.getenv("WORKER_LEASE_SECONDS", "900"))),
+            rabbitmq_url=os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/"),
+            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "finance-advisor.imports"),
+            rabbitmq_persistence_queue=os.getenv(
+                "RABBITMQ_PERSISTENCE_QUEUE",
+                "finance-advisor.persistence",
+            ),
+            quantalys_url_template=os.getenv("QUANTALYS_URL_TEMPLATE", ""),
             oidc_scopes=os.getenv("OIDC_SCOPES", "openid email profile groups"),
             group_permissions=group_permissions,
             frontend_url=os.getenv("FRONTEND_URL", "http://localhost:3000"),

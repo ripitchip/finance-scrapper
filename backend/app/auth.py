@@ -39,7 +39,7 @@ def user_from_claims(
     )
 
 
-def get_current_user(request: Request) -> AuthenticatedUser:
+async def get_current_user(request: Request) -> AuthenticatedUser:
     user = request.session.get("user")
     if not request.app.state.settings.auth_required:
         return AuthenticatedUser(
@@ -57,7 +57,7 @@ CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 
 
 def require_permission(permission: str):
-    def dependency(user: CurrentUser) -> AuthenticatedUser:
+    async def dependency(user: CurrentUser) -> AuthenticatedUser:
         if permission not in user.permissions:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

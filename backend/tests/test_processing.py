@@ -13,45 +13,33 @@ class StubConnector:
 
 
 def test_enrich_isins_combines_connector_results_and_marks_success():
-    yahoo = StubConnector(
-        "yahoo",
+    fund_web = StubConnector(
+        "fund_web",
         {
             "FR0000988040": ScoreResult(
-                source="yahoo",
-                fields={"yahoo_score": "A"},
-                source_url="https://finance.yahoo.com/quote/example",
-            )
-        },
-    )
-    morningstar = StubConnector(
-        "morningstar",
-        {
-            "FR0000988040": ScoreResult(
-                source="morningstar",
-                fields={"morningstar_rating": "4"},
-                source_url="https://www.morningstar.com/example",
+                source="fund_web",
+                fields={"morningstar_rating": "4", "risk_score": "3/7"},
+                source_url="https://www.boursorama.com/example",
             )
         },
     )
 
-    rows = enrich_isins(["FR0000988040"], [yahoo, morningstar])
+    rows = enrich_isins(["FR0000988040"], [fund_web])
 
     assert rows == [
         {
             "isin": "FR0000988040",
             "label": "",
             "source": "",
-            "figi": "",
-            "ticker": "",
-            "exchange": "",
-            "instrument_type": "",
-            "yahoo_symbol": "",
-            "yahoo_score": "A",
+            "boursorama_code": "",
             "morningstar_rating": "4",
-            "morningstar_analyst": "",
-            "morningstar_sustainability": "",
+            "risk_level": "",
+            "risk_score": "3/7",
+            "quantalys_code": "",
+            "quantalys_metrics": "",
+            "quantalys_history": "",
             "updated_at": date.today().isoformat(),
-            "source_urls": "https://finance.yahoo.com/quote/example; https://www.morningstar.com/example",
+            "source_urls": "https://www.boursorama.com/example",
             "status": "ok",
             "error": "",
         }

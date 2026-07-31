@@ -10,3 +10,5 @@ __pycache__/
 supabase/.branches/
 supabase/.temp/
 node_modules
+.next/
+build/

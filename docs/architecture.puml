@@ -1,0 +1,173 @@
+@startuml services
+title Finance Advisor — services et flux
+
+skinparam backgroundColor #FAFAFA
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam defaultTextAlignment left
+
+actor "Utilisateur" as user
+
+package "Application" {
+  component "Frontend Next.js\n:3000" as frontend
+  component "Backend FastAPI\n:8000" as backend
+  component "Worker collecte\nPlaywright" as scraper
+  component "Worker DB\nPersistance + export" as dbworker
+  folder "Volume app_data" as files {
+    artifact "uploads/" as uploads
+    artifact "exports/*.xlsx" as exports
+  }
+}
+
+cloud "Sources externes" {
+  component "Boursorama" as boursorama
+  component "Quantalys" as quantalys
+}
+
+queue "RabbitMQ\n:5672 / UI :15672" as rabbit {
+  queue "finance-advisor.imports\nScrapeRequested v1" as imports
+  queue "finance-advisor.persistence\nScrapeCompleted v1" as persistence
+  queue "*.dead\nDLQ après 5 livraisons" as dead
+}
+
+database "PostgreSQL\nadvisor" as postgres
+
+user --> frontend : importe et consulte
+frontend --> backend : API HTTP + session OIDC
+backend --> postgres : crée et pilote le job
+backend --> uploads : écrit le fichier importé
+backend --> imports : publie job_id
+
+imports --> scraper : consomme
+scraper --> uploads : lit le fichier
+scraper --> boursorama : notes et risque
+scraper --> quantalys : métriques et historique
+scraper --> postgres : progression et logs
+scraper --> persistence : publie les résultats
+
+persistence --> dbworker : consomme
+dbworker --> postgres : transaction SQL
+dbworker --> exports : génère Excel atomiquement
+
+imports ..> dead : après 5 échecs
+persistence ..> dead : après 5 échecs
+
+note bottom of persistence
+  Actuellement, le message de persistance
+  est publié après la collecte complète
+  du fichier.
+end note
+
+@enduml
+
+@startuml database
+title Finance Advisor — modèle PostgreSQL
+
+!define primary_key(x) <b><color:#b8861b><&key></color> x</b>
+!define foreign_key(x) <color:#aaaaaa><&key></color> x
+!define column(x) <color:#444444><&media-record></color> x
+!define table(x) entity x << (T, white) >>
+
+skinparam backgroundColor #FAFAFA
+skinparam shadowing false
+skinparam linetype ortho
+
+table(import_jobs) {
+  primary_key(id): VARCHAR(32)
+  column(filename): TEXT
+  column(enrichment_mode): VARCHAR(32)
+  column(status): VARCHAR(32)
+  column(upload_path): TEXT
+  column(export_path): TEXT
+  column(error): TEXT
+  column(total_funds): INTEGER
+  column(processed_funds): INTEGER
+  column(progress): INTEGER
+  column(current_fund): TEXT
+  column(logs): TEXT
+  column(created_at): TIMESTAMPTZ
+  column(updated_at): TIMESTAMPTZ
+}
+
+table(funds) {
+  primary_key(id): VARCHAR(32)
+  column(isin): VARCHAR(12) <<UK>>
+  column(name): TEXT
+  column(last_updated_at): TIMESTAMPTZ
+  column(next_update_at): TIMESTAMPTZ
+  column(update_status): VARCHAR(32)
+  column(update_error): TEXT
+}
+
+table(fund_monthly_scores) {
+  primary_key(id): VARCHAR(32)
+  foreign_key(fund_id): VARCHAR(32) <<FK>>
+  column(month): DATE
+  column(morningstar_rating): INTEGER
+  column(risk_level): INTEGER
+  column(source_updated_at): TIMESTAMPTZ
+  column(collected_at): TIMESTAMPTZ
+  column(UK_fund_id_month): UNIQUE
+}
+
+table(fund_scrape_cache) {
+  foreign_key(fund_id): VARCHAR(32) <<PK, FK>>
+  column(enrichment_mode): VARCHAR(32)
+  column(row_json): TEXT
+  column(collected_at): TIMESTAMPTZ
+}
+
+table(fund_monthly_values) {
+  primary_key(id): VARCHAR(32)
+  foreign_key(fund_id): VARCHAR(32) <<FK>>
+  column(month): DATE
+  column(value): NUMERIC(20,8)
+  column(source): VARCHAR(64)
+  column(collected_at): TIMESTAMPTZ
+  column(UK_fund_id_month_source): UNIQUE
+}
+
+table(refresh_runs) {
+  primary_key(id): VARCHAR(32)
+  foreign_key(fund_id): VARCHAR(32) <<FK>>
+  column(started_at): TIMESTAMPTZ
+  column(finished_at): TIMESTAMPTZ
+  column(status): VARCHAR(32)
+  column(attempts): INTEGER
+  column(error): TEXT
+}
+
+fund_monthly_scores }o--|| funds
+fund_scrape_cache ||--|| funds
+fund_monthly_values }o--|| funds
+refresh_runs }o--|| funds
+
+note right of fund_monthly_scores
+  Snapshot mensuel :
+  note Morningstar affichée par Boursorama
+  et niveau de risque.
+  NULL = NC / fiche non trouvée.
+end note
+
+note right of fund_scrape_cache
+  Écriture après chaque fonds.
+  Réutilisé pendant 10 jours.
+  NA / N/A / NC / vide = nouvelle recherche.
+  Indépendant du cycle de vie des jobs.
+end note
+
+note right of fund_monthly_values
+  Séries Quantalys :
+  quantalys:fund
+  quantalys:category
+  quantalys:reference
+end note
+
+note bottom of import_jobs
+  Le job référence les chemins des fichiers,
+  mais aucune FK relie actuellement
+  import_jobs aux fonds.
+end note
+
+@enduml

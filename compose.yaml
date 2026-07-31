@@ -1,0 +1,123 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_BACKEND_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: backend-runtime
+    image: finance-advisor-backend
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: postgresql+psycopg://advisor:advisor-local-password@db:5432/advisor
+      RABBITMQ_URL: amqp://advisor:advisor-local-password@rabbitmq:5672/
+      FRONTEND_URL: http://localhost:3000
+      ALLOWED_ORIGINS: http://localhost:3000
+    ports:
+      - "8000:8000"
+    volumes:
+      - app_data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: scraper-runtime
+    image: finance-advisor-scraper
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: postgresql+psycopg://advisor:advisor-local-password@db:5432/advisor
+      RABBITMQ_URL: amqp://advisor:advisor-local-password@rabbitmq:5672/
+      SCRAPER_WORKERS: "2"
+    shm_size: "1gb"
+    volumes:
+      - app_data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  db-worker:
+    image: finance-advisor-backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.db_worker"]
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: postgresql+psycopg://advisor:advisor-local-password@db:5432/advisor
+      RABBITMQ_URL: amqp://advisor:advisor-local-password@rabbitmq:5672/
+    volumes:
+      - app_data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: advisor
+      RABBITMQ_DEFAULT_PASS: advisor-local-password
+    ports:
+      # Ports standards pour AMQP et l'interface d'administration.
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 60s
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: advisor
+      POSTGRES_USER: advisor
+      POSTGRES_PASSWORD: advisor-local-password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U advisor -d advisor"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  app_data:
+  postgres_data:
+  rabbitmq_data:

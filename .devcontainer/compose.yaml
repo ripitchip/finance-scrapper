@@ -10,9 +10,12 @@ services:
     environment:
       DATA_DIR: /workspaces/finance_advisor/data
       DATABASE_URL: postgresql+psycopg://advisor:advisor-local-password@db:5432/advisor
+      RABBITMQ_URL: amqp://advisor:advisor-local-password@rabbitmq:5672/
       DISPLAY: ":1"
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   db:
@@ -32,5 +35,24 @@ services:
       retries: 20
     restart: unless-stopped
 
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: advisor
+      RABBITMQ_DEFAULT_PASS: advisor-local-password
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
 volumes:
   postgres_data:
+  rabbitmq_data:

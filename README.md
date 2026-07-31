@@ -1,6 +1,7 @@
 # Finance Advisor
 
-Application web FastAPI protegee par OIDC pour importer un Excel/CSV/PDF contenant des ISIN et produire un Excel enrichi avec les champs Yahoo/Morningstar disponibles.
+Application web FastAPI protegee par OIDC pour importer un Excel/CSV/PDF
+contenant des ISIN et produire un Excel enrichi avec Boursorama et Quantalys.
 
 ## Configuration
 
@@ -17,6 +18,9 @@ FRONTEND_URL=http://localhost:3000
 ALLOWED_ORIGINS=http://localhost:3000
 SESSION_HTTPS_ONLY=false
 DATA_DIR=./data
+RABBITMQ_URL=amqp://advisor:advisor-local-password@rabbitmq:5672/
+RABBITMQ_QUEUE=finance-advisor.imports
+RABBITMQ_PERSISTENCE_QUEUE=finance-advisor.persistence
 ```
 
 Dans Keycloak, creer un client confidentiel avec:
@@ -45,12 +49,14 @@ Les routes utilisees par le frontend sont:
 En production, utiliser HTTPS, une valeur aleatoire longue pour
 `APP_SECRET_KEY` et `SESSION_HTTPS_ONLY=true`.
 
-L'enrichissement des identifiants utilise OpenFIGI v3. Il fonctionne sans cle
-par lots de 5, avec une limite de 25 requetes par minute. Une cle gratuite
-permet des lots de 100 et une limite de 25 requetes toutes les 6 secondes:
+Le collecteur Boursorama/Quantalys utilise ces paramètres :
 
 ```bash
-OPENFIGI_API_KEY=
+SCRAPER_HEADLESS=true
+SCRAPER_TIMEOUT_SECONDS=30
+SCRAPER_WORKERS=10
+# Facultatif si une instance Quantalys expose une URL directe par ISIN:
+QUANTALYS_URL_TEMPLATE=
 ```
 
 ## Lancement local
@@ -89,46 +95,108 @@ Services locaux:
   `postgresql://advisor:advisor-local-password@localhost:5432/advisor`
 - PostgreSQL depuis le devcontainer:
   `postgresql+psycopg://advisor:advisor-local-password@db:5432/advisor`
+- RabbitMQ Management: http://localhost:15672
 
 Toutes les commandes de developpement sont centralisees dans le `Justfile`:
 
 ```bash
 just                 # liste les commandes
 just install         # installe toutes les dependances
-just notebook-install # installe Chromium pour Playwright
+just scraper-install  # installe Chromium pour le collecteur
+just notebook-install # alias de scraper-install
 just notebook        # ouvre Jupyter Lab
 just api             # backend uniquement
 just frontend        # frontend uniquement
-just dev             # backend et frontend
+just worker          # worker d'enrichissement uniquement
+just db-worker       # worker de persistance uniquement
+just dev             # backend, worker et frontend
 just test
 just lint
 just check
 just build
 ```
 
-## Prototype du collecteur Morningstar
+## Collecteur Boursorama / Quantalys
 
-Le notebook `notebooks/morningstar_scraper.ipynb` permet d'explorer une page
-Morningstar avec Playwright et de valider les sélecteurs de la note, de la
-médaille et de la date de mise à jour avant intégration dans l'API:
+Le collecteur de production reprend le parcours validé dans
+`notebooks/fund_web_scraper.ipynb`:
+il ouvre la fiche Boursorama correspondant à chaque ISIN, extrait la note et
+la jauge de risque, recherche ensuite le fonds sur Quantalys, sélectionne la
+période de cinq ans et collecte les indicateurs ainsi que l'historique.
 
 ```bash
-just notebook-install
-just notebook
+just install
+just scraper-install
 ```
 
-Le notebook renvoie un objet simple (`isin`, `name`, `morningstar_rating`,
-`morningstar_medal`, `source_updated_at`) correspondant au schéma PostgreSQL.
-Les sélecteurs doivent être renseignés après inspection de la page réellement
-accessible et ne doivent pas contourner une authentification ou une protection
-du site.
+Un seul navigateur est réutilisé pour tout le lot importé. Une erreur sur un
+site ou un fonds est reportée dans la ligne correspondante sans interrompre les
+autres ISIN. `QUANTALYS_URL_TEMPLATE` peut être renseigné avec un placeholder
+`{isin}` lorsque l'instance utilisée fournit une route directe, par exemple
+`https://example.test/funds/{isin}`.
 
 La stack locale est definie dans `.devcontainer/compose.yaml`. Quand le
 devcontainer est ferme, `shutdownAction: stopCompose` arrete aussi PostgreSQL.
 Les donnees restent conservees dans le volume Docker `postgres_data`. Les
 identifiants fournis sont uniquement destines au developpement local.
 
+## Images Docker et workers
+
+Deux images de production sont définies :
+
+- `backend/Dockerfile` contient FastAPI, Chromium et le worker ;
+- `frontend/Dockerfile` produit un serveur Next.js standalone.
+
+Le backend et le worker DB réutilisent la même image légère. Le worker de
+collecte utilise une cible Docker séparée qui contient Chromium ; l’API et le
+worker DB n’embarquent donc pas inutilement le navigateur et ses dépendances.
+L'API enregistre le job puis publie son identifiant dans
+`finance-advisor.imports`. Le worker de collecte lit le fichier et interroge
+les sources sans écrire dans les tables métier. Il publie un résultat validé
+et versionné dans `finance-advisor.persistence`. Le worker DB consomme ensuite
+ce résultat, effectue les upserts PostgreSQL et génère l'export.
+Les deux files sont des quorum queues durables, avec cinq livraisons maximum
+et une dead-letter queue suffixée par `.dead`.
+
+Pour tester la stack complète :
+
+```bash
+docker compose up --build
+```
+
+Ports par défaut de la stack Compose :
+
+- interface : http://localhost:3000
+- API : http://localhost:8000/docs
+- RabbitMQ AMQP : `localhost:5672`
+- RabbitMQ Management : http://localhost:15672
+
+Pour construire et publier séparément :
+
+```bash
+docker build -f backend/Dockerfile -t registry.example.com/finance-advisor-backend:TAG .
+docker build -f frontend/Dockerfile \
+  --build-arg NEXT_PUBLIC_BACKEND_URL=https://api.advisor.example.com \
+  -t registry.example.com/finance-advisor-frontend:TAG .
+docker push registry.example.com/finance-advisor-backend:TAG
+docker push registry.example.com/finance-advisor-frontend:TAG
+```
+
+`DATABASE_URL` utilise le dialecte SQLAlchemy
+`postgresql+psycopg://...`. SQLite reste adapté au développement mono-worker,
+mais PostgreSQL est requis pour plusieurs workers.
+
+Chaque worker traite un import à la fois. `SCRAPER_WORKERS` contrôle la
+concurrence Chromium à l'intérieur du processus ; commencer à `2` évite de
+multiplier brutalement la charge lorsque le nombre de workers augmente.
+Un job `running` redélivré après être resté silencieux plus longtemps que
+`WORKER_LEASE_SECONDS` est considéré comme abandonné et repris depuis le début.
+Au démarrage, un worker republie aussi les jobs encore `pending`; cela répare
+le cas où PostgreSQL était disponible mais RabbitMQ ne l'était pas au moment
+de l'import.
+
 ## Notes sources
 
-Les connecteurs Yahoo et Morningstar sont volontairement isoles. Yahoo est interroge via son endpoint de recherche public pour resoudre un symbole quand possible. Morningstar est livre comme adaptateur explicite a brancher sur un acces officiel ou approuve.
+Le navigateur respecte le parcours public des sites. Vérifiez leurs conditions
+d'utilisation et les droits d'accès applicables avant une collecte en volume.
 # finance-scrapper
