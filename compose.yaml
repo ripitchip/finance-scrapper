@@ -97,11 +97,11 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 15s
-      retries: 12
-      start_period: 60s
+      test: ["CMD-SHELL", "nc -z localhost 5672"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   db:
     image: postgres:17-alpine
