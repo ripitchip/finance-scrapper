@@ -90,6 +90,7 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: advisor
       RABBITMQ_DEFAULT_PASS: advisor-local-password
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit max_message_size 536870911"
     ports:
       # Ports standards pour AMQP et l'interface d'administration.
       - "5672:5672"

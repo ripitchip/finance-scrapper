@@ -16,6 +16,7 @@ def test_browser_errors_are_reduced_to_one_log_line():
     error = TimeoutError("Locator.click: timeout\nCall log:\n- retrying")
 
     assert _error_summary(error) == "TimeoutError: Locator.click: timeout"
+    assert _error_summary(ValueError("")) == "ValueError"
 
 
 def test_metric_rows_flatten_sections_for_export():

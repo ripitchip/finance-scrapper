@@ -24,7 +24,8 @@ def _clean(value: str) -> str:
 
 
 def _error_summary(error: Exception) -> str:
-    message = str(error).splitlines()[0].strip()
+    lines = str(error).splitlines()
+    message = lines[0].strip() if lines else ""
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
 
 
@@ -300,7 +301,7 @@ class FundWebConnector:
                 isin,
                 f"index de secours — {len(candidates)} fiche(s) candidate(s)",
             )
-        except httpx.HTTPError as exc:
+        except Exception as exc:
             await self._emit(on_event, isin, f"index de secours indisponible — {_error_summary(exc)}")
             candidates = []
         for candidate in candidates:

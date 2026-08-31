@@ -32,10 +32,11 @@ def write_enriched_workbook(rows: list[dict[str, str]], output_path: Path) -> Pa
     sheet.title = "Scores"
     sheet.append([EXPORT_HEADERS[column] for column in EXPORT_COLUMNS])
 
-    metrics_sheet = workbook.create_sheet("Indicateurs Quantalys")
-    metrics_sheet.append(["ISIN", "Section", "Indicateur", "Fonds", "Catégorie"])
-    history_sheet = workbook.create_sheet("Historique Quantalys")
-    history_sheet.append(["ISIN", "Date", "Fonds", "Catégorie", "Référence"])
+    metrics_sheets = [workbook.create_sheet("Indicateurs Quantalys")]
+    metrics_sheets[0].append(["ISIN", "Section", "Indicateur", "Fonds", "Catégorie"])
+    
+    history_sheets = [workbook.create_sheet("Historique Quantalys")]
+    history_sheets[0].append(["ISIN", "Date", "Fonds", "Catégorie", "Référence"])
 
     for row in rows:
         export_row = dict(row)
@@ -44,8 +45,15 @@ def write_enriched_workbook(rows: list[dict[str, str]], output_path: Path) -> Pa
         export_row["quantalys_metrics"] = f"{len(metrics)} ligne(s) — voir onglet" if metrics else ""
         export_row["quantalys_history"] = f"{len(history)} point(s) — voir onglet" if history else ""
         sheet.append([export_row.get(column, "") for column in EXPORT_COLUMNS])
+        
         for metric in metrics:
-            metrics_sheet.append(
+            current_metrics_sheet = metrics_sheets[-1]
+            if current_metrics_sheet.max_row >= 1048576:
+                sheet_index = len(metrics_sheets) + 1
+                current_metrics_sheet = workbook.create_sheet(f"Indicateurs Quantalys {sheet_index}")
+                current_metrics_sheet.append(["ISIN", "Section", "Indicateur", "Fonds", "Catégorie"])
+                metrics_sheets.append(current_metrics_sheet)
+            current_metrics_sheet.append(
                 [
                     row.get("isin", ""),
                     metric.get("section", ""),
@@ -54,8 +62,15 @@ def write_enriched_workbook(rows: list[dict[str, str]], output_path: Path) -> Pa
                     metric.get("categorie", ""),
                 ]
             )
+            
         for point in history:
-            history_sheet.append(
+            current_history_sheet = history_sheets[-1]
+            if current_history_sheet.max_row >= 1048576:
+                sheet_index = len(history_sheets) + 1
+                current_history_sheet = workbook.create_sheet(f"Historique Quantalys {sheet_index}")
+                current_history_sheet.append(["ISIN", "Date", "Fonds", "Catégorie", "Référence"])
+                history_sheets.append(current_history_sheet)
+            current_history_sheet.append(
                 [
                     row.get("isin", ""),
                     point.get("date", ""),
@@ -74,7 +89,7 @@ def write_enriched_workbook(rows: list[dict[str, str]], output_path: Path) -> Pa
         for cell in current_sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = header_fill
-        for column_cells in current_sheet.columns:
+        for column_cells in current_sheet.iter_cols(max_row=500):
             max_length = max(len(str(cell.value or "")) for cell in column_cells)
             current_sheet.column_dimensions[get_column_letter(column_cells[0].column)].width = min(
                 max_length + 2, 60
